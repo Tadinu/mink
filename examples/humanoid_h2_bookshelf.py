@@ -19,12 +19,11 @@ Every target is a mocap body. Drag them in the viewer to move the robot.
 
 from pathlib import Path
 
+import mink
 import mujoco
 import mujoco.viewer
 import numpy as np
 from loop_rate_limiters import RateLimiter
-
-import mink
 
 _HERE = Path(__file__).parent
 _XML = _HERE / "unitree_h2" / "scene.xml"
@@ -106,11 +105,11 @@ def build_model() -> mujoco.MjModel:
     # Draggable targets.
     sphere, box = mujoco.mjtGeom.mjGEOM_SPHERE, mujoco.mjtGeom.mjGEOM_BOX
     for name, type_, size in (
-        ("gaze_target", sphere, 0.03),
-        ("hand_target", box, 0.03),
-        ("grip_target", box, 0.03),
-        ("left_foot_target", box, 0.04),
-        ("right_foot_target", box, 0.04),
+            ("gaze_target", sphere, 0.03),
+            ("hand_target", box, 0.03),
+            ("grip_target", box, 0.03),
+            ("left_foot_target", box, 0.04),
+            ("right_foot_target", box, 0.04),
     ):
         body = world.add_body(name=name, mocap=True)
         body.add_geom(
@@ -150,10 +149,8 @@ if __name__ == "__main__":
 
     feet = ("left_ankle_pitch_link", "right_ankle_pitch_link")
     feet_tasks = [mink.FrameTask(f, "body", 50.0, 10.0, lm_damping=1.0) for f in feet]
-    com_task = mink.ComTask(cost=30.0)
-    gaze_task = mink.LookAtTask(
-        "gaze", "site", axis=np.array([1.0, 0.0, 0.0]), cost=1.0, lm_damping=1.0
-    )
+    com_task = mink.ComTask(name="com", cost=30.0)
+    gaze_task = mink.LookAtTask("lookat", "gaze", "site", axis=np.array([1.0, 0.0, 0.0]), cost=1.0, lm_damping=1.0)
     hand_task = mink.FrameTask("right_hand_C_MC", "body", 50.0, 5.0, lm_damping=1.0)
     grip_task = mink.FrameTask("left_grip", "site", 20.0, 2.0, lm_damping=1.0)
     tasks = [
@@ -174,7 +171,7 @@ if __name__ == "__main__":
     # Hand pose that rests the relaxed index fingertip on the book's top edge.
     edge = np.array([book[0] - 0.068, book[1], book[2] + 0.122])
     palm = mink.SO3.from_y_radians(np.deg2rad(20.0))
-    relaxed = mink.Configuration(model, q_ref)
+    relaxed = mink.Configuration(model, q=q_ref)
     T_tip = relaxed.get_transform(
         "right_index_fingertip", "site", "right_hand_C_MC", "body"
     )
@@ -192,8 +189,10 @@ if __name__ == "__main__":
     # Center of mass over the feet, and lower: the hips sink into a crouch.
     com_offset = data.subtree_com[1] - feet_mid - np.array([0.0, 0.0, 0.22])
 
+
     def mocap(name: str) -> mink.SE3:
         return mink.SE3.from_mocap_name(model, data, f"{name}_target")
+
 
     def step(dt: float) -> None:
         gaze_task.set_target(mocap("gaze").translation())
@@ -208,12 +207,13 @@ if __name__ == "__main__":
         )
         configuration.integrate_inplace(vel, dt)
 
+
     # Solve the reach before opening the viewer, so the scene starts in it.
     for _ in range(1000):
         step(0.01)
 
     with mujoco.viewer.launch_passive(
-        model=model, data=data, show_left_ui=False, show_right_ui=False
+            model=model, data=data, show_left_ui=False, show_right_ui=False
     ) as viewer:
         mujoco.mjv_defaultFreeCamera(model, viewer.cam)
 

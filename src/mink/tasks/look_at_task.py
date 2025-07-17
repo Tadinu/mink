@@ -5,10 +5,10 @@ from __future__ import annotations
 import numpy as np
 import numpy.typing as npt
 
+from .task import Task
 from ..configuration import Configuration
 from ..exceptions import InvalidTarget, TargetNotSet, TaskDefinitionError
 from ..lie.utils import get_epsilon, skew
-from .task import Task
 
 
 class LookAtTask(Task):
@@ -81,13 +81,14 @@ class LookAtTask(Task):
     target_pos: np.ndarray | None
 
     def __init__(
-        self,
-        frame_name: str | int,
-        frame_type: str,
-        axis: npt.ArrayLike = (0.0, 0.0, 1.0),
-        cost: npt.ArrayLike = 1.0,
-        gain: float = 1.0,
-        lm_damping: float = 0.0,
+            self,
+            name: str,
+            frame_name: str | int,
+            frame_type: str,
+            axis: npt.ArrayLike = (0.0, 0.0, 1.0),
+            cost: npt.ArrayLike = 1.0,
+            gain: float = 1.0,
+            lm_damping: float = 0.0,
     ):
         """Constructor.
 
@@ -101,7 +102,7 @@ class LookAtTask(Task):
             gain: Task gain in [0, 1] for additional low-pass filtering.
             lm_damping: Levenberg-Marquardt damping for ill-conditioned targets.
         """
-        super().__init__(cost=np.zeros((self.k,)), gain=gain, lm_damping=lm_damping)
+        super().__init__(name, cost=np.zeros((self.k,)), gain=gain, lm_damping=lm_damping)
         self.frame_name = frame_name
         self.frame_type = frame_type
         self.target_pos = None
@@ -170,7 +171,7 @@ class LookAtTask(Task):
         self.set_target(transform.apply(self.axis))
 
     def _error_and_jacobian(
-        self, configuration: Configuration
+            self, configuration: Configuration
     ) -> tuple[np.ndarray, np.ndarray]:
         if self.target_pos is None:
             raise TargetNotSet(self.__class__.__name__)
@@ -219,7 +220,7 @@ class LookAtTask(Task):
         return jacobian
 
     def compute_qp_residual(
-        self, configuration: Configuration
+            self, configuration: Configuration
     ) -> tuple[np.ndarray, np.ndarray, float]:
         error, jacobian = self._error_and_jacobian(configuration)
         return self._weighted_residual(error, jacobian)
