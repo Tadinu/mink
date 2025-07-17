@@ -1,6 +1,6 @@
 """Build and solve the inverse kinematics problem."""
 
-from typing import Sequence
+from typing import Sequence, Optional
 
 import numpy as np
 import qpsolvers
@@ -13,7 +13,7 @@ from .tasks import BaseTask, Objective, Task
 
 
 def _compute_qp_objective(
-    configuration: Configuration, tasks: Sequence[BaseTask], damping: float
+        configuration: Configuration, tasks: Sequence[BaseTask], damping: float
 ) -> Objective:
     r"""Assemble the QP objective :math:`(H, c)` from all tasks.
 
@@ -62,8 +62,8 @@ def _compute_qp_objective(
 
 
 def _compute_qp_inequalities(
-    configuration: Configuration, limits: Sequence[Limit] | None, dt: float
-) -> tuple[np.ndarray | None, np.ndarray | None]:
+        configuration: Configuration, limits: Optional[Sequence[Limit]], dt: float
+) -> tuple[Optional[np.ndarray], Optional[np.ndarray]]:
     if limits is None:
         limits = [configuration._default_limit]
     G_list: list[np.ndarray] = []
@@ -80,8 +80,8 @@ def _compute_qp_inequalities(
 
 
 def _compute_qp_equalities(
-    configuration: Configuration,
-    constraints: Sequence[Task] | None,
+        configuration: Configuration,
+        constraints: Sequence[Task] | None,
 ) -> tuple[np.ndarray | None, np.ndarray | None]:
     if not constraints:
         return None, None
@@ -185,12 +185,12 @@ def _soften(problem: qpsolvers.Problem, rho: np.ndarray) -> qpsolvers.Problem:
 
 
 def build_ik(
-    configuration: Configuration,
-    tasks: Sequence[BaseTask],
-    dt: float,
-    damping: float = 1e-12,
-    limits: Sequence[Limit] | None = None,
-    constraints: Sequence[Task | Elastic] | None = None,
+        configuration: Configuration,
+        tasks: Sequence[BaseTask],
+        dt: float,
+        damping: float = 1e-12,
+        limits: Optional[Sequence[Limit]] = None,
+        constraints: Sequence[Task | Elastic] | None = None,
 ) -> qpsolvers.Problem:
     r"""Build the quadratic program given the current configuration and tasks.
 
@@ -240,15 +240,15 @@ def build_ik(
 
 
 def solve_ik(
-    configuration: Configuration,
-    tasks: Sequence[BaseTask],
-    dt: float,
-    solver: str,
-    damping: float = 1e-12,
-    safety_break: bool = False,
-    limits: Sequence[Limit] | None = None,
-    constraints: Sequence[Task | Elastic] | None = None,
-    **kwargs,
+        configuration: Configuration,
+        tasks: Sequence[BaseTask],
+        dt: float,
+        solver: str,
+        damping: float = 1e-12,
+        safety_break: bool = False,
+        limits: Optional[Sequence[Limit]] = None,
+        constraints: Sequence[Task | Elastic] | None = None,
+        **kwargs,
 ) -> np.ndarray:
     r"""Solve the differential inverse kinematics problem.
 
@@ -298,8 +298,9 @@ def solve_ik(
                 _soften(problem, rho), solver=solver, **kwargs
             )
     if not result.found:
-        raise NoSolutionFound(solver)
-    assert result.x is not None
-    delta_q = result.x[: configuration.nv]
-    v: np.ndarray = delta_q / dt
-    return v
+        # raise NoSolutionFound(solver)
+    #assert result.x is not None
+    delta_q = result.x[: configuration.nv] if result.x is not None else None
+    # v: np.ndarray = delta_q / dt
+    # return v
+    return delta_q / dt if delta_q is not None else None

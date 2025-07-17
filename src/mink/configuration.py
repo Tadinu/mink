@@ -10,7 +10,7 @@ system that can be attached to various parts of the robot, such as a body, geom,
 import functools
 import logging
 import os
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Optional
 
 import mujoco
 import numpy as np
@@ -31,7 +31,7 @@ except ImportError:
 
 
 def _resolve_frame_id(
-    model: mujoco.MjModel, frame_name: str | int, frame_type: str
+        model: mujoco.MjModel, frame_name: str | int, frame_type: str
 ) -> int:
     """Validate a frame type and resolve a frame name or id to an id."""
     if frame_type not in consts.SUPPORTED_FRAMES:
@@ -67,10 +67,12 @@ class Configuration:
     """
 
     def __init__(
-        self,
-        model: mujoco.MjModel,
-        data: Optional[mujoco.MjData] = None,
-        q: Optional[np.ndarray] = None,
+            self,
+            model: mujoco.MjModel,
+            data: Optional[mujoco.MjData] = None,
+            q: Optional[np.ndarray] = None,
+            qpos_ids: Optional[list[int]] = None,
+            qdof_ids: Optional[list[int]] = None,
     ):
         """Constructor.
 
@@ -81,6 +83,8 @@ class Configuration:
         """
         self.model = model
         self.data = data if data else mujoco.MjData(model)
+        self.qpos_ids = qpos_ids
+        self.qdof_ids = qdof_ids
         self._logger = logging.getLogger(__package__)
 
         # Precompute limited joint indices for vectorized check_limits.
@@ -88,7 +92,8 @@ class Configuration:
         limited &= model.jnt_type != mujoco.mjtJoint.mjJNT_FREE
         is_ball = model.jnt_type == mujoco.mjtJoint.mjJNT_BALL
         self._limited_jnt_ids = np.where(limited & ~is_ball)[0]
-        self._limited_qposadr = model.jnt_qposadr[self._limited_jnt_ids]
+        self._limited_qposadr = qpos_ids if qpos_ids else model.jnt_qposadr[self._limited_jnt_ids]
+        self._limited_dofadr = qdof_ids if qdof_ids else model.jnt_dofadr[self._limited_jnt_ids]
         self._limited_range = model.jnt_range[self._limited_jnt_ids]
         self._limited_ball_jnt_ids = np.where(limited & is_ball)[0]
         self._limited_ball_qposadr = model.jnt_qposadr[self._limited_ball_jnt_ids]
@@ -106,17 +111,19 @@ class Configuration:
         """Run forward kinematics.
 
         Args:
-            q: Optional configuration vector to override internal `data.qpos` with.
+            q: Optional configuration vector to override internal `data.qpos` or `data.ctrl` with.
             kinematics_only: If True, only compute kinematic quantities. Else, a full mj_step is done
         """
-        if q is not None:
-            self.data.qpos[:q.size] = q
         # The minimal function call required to get updated frame transforms is
         # mj_kinematics. An extra call to mj_comPos is required for updated Jacobians.
         if kinematics_only:
+            if q is not None:
+                self.data.qpos[self._limited_qposadr] = q
             mujoco.mj_kinematics(self.model, self.data)
             mujoco.mj_comPos(self.model, self.data)
         else:
+            if q is not None:
+                self.data.ctrl[self._limited_dofadr] = q
             mujoco.mj_step(self.model, self.data)
 
         # ten_length and ten_J feed mjEQ_TENDON rows and tendon armature in M.
@@ -152,7 +159,7 @@ class Configuration:
         if len(self._limited_jnt_ids) > 0:
             qvals = self.data.qpos[self._limited_qposadr]
             violations = (qvals < self._limited_range[:, 0] - tol) | (
-                qvals > self._limited_range[:, 1] + tol
+                    qvals > self._limited_range[:, 1] + tol
             )
             if violations.any():
                 if safety_break:
@@ -177,11 +184,11 @@ class Configuration:
 
         # Ball joints are limited on their rotation angle.
         for jnt, padr, max_angle in zip(
-            self._limited_ball_jnt_ids,
-            self._limited_ball_qposadr,
-            self._limited_ball_max_angle,
+                self._limited_ball_jnt_ids,
+                self._limited_ball_qposadr,
+                self._limited_ball_max_angle,
         ):
-            quat = self.data.qpos[padr : padr + 4]
+            quat = self.data.qpos[padr: padr + 4]
             angle = 2.0 * np.arctan2(np.linalg.norm(quat[1:]), abs(quat[0]))
             if angle <= max_angle + tol:
                 continue
@@ -240,7 +247,7 @@ class Configuration:
         return jac
 
     def _get_frame_jacobian_world_aligned(
-        self, frame_name: str | int, frame_type: str
+            self, frame_name: str | int, frame_type: str
     ) -> np.ndarray:
         """MuJoCo frame Jacobian: world-aligned axes at the frame origin."""
         frame_id = self._resolve_frame_id(frame_name, frame_type)
@@ -259,7 +266,7 @@ class Configuration:
         return cached
 
     def _get_transform_frame_to_world_wxyz_xyz(
-        self, frame_name: str | int, frame_type: str
+            self, frame_name: str | int, frame_type: str
     ) -> np.ndarray:
         """Return the raw wxyz_xyz[7] array for a frame pose."""
         frame_id = self._resolve_frame_id(frame_name, frame_type)
@@ -273,7 +280,7 @@ class Configuration:
         ).wxyz_xyz
 
     def get_transform_frame_to_world(
-        self, frame_name: str | int, frame_type: str
+            self, frame_name: str | int, frame_type: str
     ) -> SE3:
         """Get the pose of a frame at the current configuration.
 
@@ -289,11 +296,11 @@ class Configuration:
         )
 
     def _get_transform_wxyz_xyz(
-        self,
-        source_name: str | int,
-        source_type: str,
-        dest_name: str | int,
-        dest_type: str,
+            self,
+            source_name: str | int,
+            source_type: str,
+            dest_name: str | int,
+            dest_type: str,
     ) -> np.ndarray:
         """Return the raw wxyz_xyz[7] for a relative transform."""
         source = self._get_transform_frame_to_world_wxyz_xyz(source_name, source_type)
@@ -305,11 +312,11 @@ class Configuration:
         return (dest_se3.inverse() @ source_se3).wxyz_xyz
 
     def get_transform(
-        self,
-        source_name: str | int,
-        source_type: str,
-        dest_name: str | int,
-        dest_type: str,
+            self,
+            source_name: str | int,
+            source_type: str,
+            dest_name: str | int,
+            dest_type: str,
     ) -> SE3:
         """Get the pose of a frame with respect to another frame at the current
         configuration.
@@ -329,7 +336,7 @@ class Configuration:
             )
         )
 
-    def integrate(self, velocity: np.ndarray, dt: float) -> np.ndarray:
+    def integrate(self, velocity: np.ndarray, dt: float) -> Optional[np.ndarray]:
         """Integrate a velocity starting from the current configuration.
 
         Args:
@@ -339,23 +346,25 @@ class Configuration:
         Returns:
             The new configuration after integration.
         """
+        if velocity is None:
+            return None
         q = self.data.qpos.copy()
         mujoco.mj_integratePos(self.model, q, velocity, dt)
         return q
 
-    def integrate_inplace(self, velocity: np.ndarray, dt: float, dof_ids: Optional[list[int]] = None,
+    def integrate_inplace(self, velocity: np.ndarray, dt: float, qpos_ids: Optional[list[int]] = None,
                           kinematics_only: Optional[bool] = True) -> None:
         """Integrate a velocity and update the current configuration inplace.
 
         Args:
             velocity: The velocity in tangent space.
             dt: Integration duration in [s].
-            dof_ids: List of dof ids to integrate. If None, all dofs are integrated.
+            qpos_ids: List of dof ids to integrate. If None, all dofs are integrated.
             kinematics_only: If True, only compute kinematic quantities. Else, a full mj_step is done
         """
-        if dof_ids:
+        if qpos_ids:
             q = self.integrate(velocity, dt)
-            self.data.qpos[dof_ids] = q[dof_ids]
+            self.data.qpos[qpos_ids] = q[qpos_ids]
         else:
             mujoco.mj_integratePos(self.model, self.data.qpos, velocity, dt)
         self.update(kinematics_only=kinematics_only)
@@ -389,11 +398,12 @@ class Configuration:
             velocity: The velocity in tangent space.
             dt: Integration duration in [s].
         """
-        #mujoco.mj_integratePos(self.model, self.data.qpos, velocity, dt)
+        # mujoco.mj_integratePos(self.model, self.data.qpos, velocity, dt)
         q = self.integrate(velocity, dt)
         self.data.ctrl[:arm_dof] = velocity[:arm_dof]
         self.data.qpos[-hand_dof:] = q[-hand_dof:]
         self.update(kinematics_only=False)
+
     # Aliases.
 
     @property
