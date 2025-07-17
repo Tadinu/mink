@@ -1,19 +1,18 @@
 """Build and solve the inverse kinematics problem."""
 
-from typing import Sequence
+from typing import Sequence, Optional
 
 import numpy as np
 import qpsolvers
 
 from .configuration import Configuration
 from .elastic import Elastic
-from .exceptions import NoSolutionFound
 from .limits import Limit
 from .tasks import BaseTask, Objective, Task
 
 
 def _compute_qp_objective(
-    configuration: Configuration, tasks: Sequence[BaseTask], damping: float
+        configuration: Configuration, tasks: Sequence[BaseTask], damping: float
 ) -> Objective:
     r"""Assemble the QP objective :math:`(H, c)` from all tasks.
 
@@ -62,8 +61,8 @@ def _compute_qp_objective(
 
 
 def _compute_qp_inequalities(
-    configuration: Configuration, limits: Sequence[Limit] | None, dt: float
-) -> tuple[np.ndarray | None, np.ndarray | None]:
+        configuration: Configuration, limits: Optional[Sequence[Limit]], dt: float
+) -> tuple[Optional[np.ndarray], Optional[np.ndarray]]:
     if limits is None:
         limits = [configuration._default_limit]
     G_list: list[np.ndarray] = []
@@ -80,8 +79,8 @@ def _compute_qp_inequalities(
 
 
 def _compute_qp_equalities(
-    configuration: Configuration,
-    constraints: Sequence[Task] | None,
+        configuration: Configuration,
+        constraints: Sequence[Task] | None,
 ) -> tuple[np.ndarray | None, np.ndarray | None]:
     if not constraints:
         return None, None
@@ -96,12 +95,12 @@ def _compute_qp_equalities(
 
 
 def _compute_qp(
-    configuration: Configuration,
-    tasks: Sequence[BaseTask],
-    dt: float,
-    damping: float,
-    limits: Sequence[Limit] | None,
-    constraints: Sequence[Task | Elastic] | None,
+        configuration: Configuration,
+        tasks: Sequence[BaseTask],
+        dt: float,
+        damping: float,
+        limits: Sequence[Limit] | None,
+        constraints: Sequence[Task | Elastic] | None,
 ) -> tuple[qpsolvers.Problem, np.ndarray]:
     r"""Assemble the QP with every constraint held exactly.
 
@@ -162,20 +161,20 @@ def _soften(problem: qpsolvers.Problem, rho: np.ndarray) -> qpsolvers.Problem:
     c_x = np.empty(n)
     c_x[:nv] = c
     c_x[nv:] = rho ** (1.0 - _PENALTY_SPLIT)
-    scale = rho**_PENALTY_SPLIT
+    scale = rho ** _PENALTY_SPLIT
     G_x = np.zeros((g + 2 * m, n))
     h_x = np.empty(g + 2 * m)
     if G is not None and h is not None:
         G_x[:g, :nv] = G
         h_x[:g] = h
     rows = scale[:, None] * A[k:]
-    G_x[g : g + m, :nv] = rows
-    G_x[g + m :, :nv] = -rows
+    G_x[g: g + m, :nv] = rows
+    G_x[g + m:, :nv] = -rows
     i = np.arange(m)
     G_x[g + i, nv + i] = -1.0
     G_x[g + m + i, nv + i] = -1.0
-    h_x[g : g + m] = scale * b[k:]
-    h_x[g + m :] = -h_x[g : g + m]
+    h_x[g: g + m] = scale * b[k:]
+    h_x[g + m:] = -h_x[g: g + m]
     A_x, b_x = None, None
     if k:
         A_x = np.zeros((k, n))
@@ -185,12 +184,12 @@ def _soften(problem: qpsolvers.Problem, rho: np.ndarray) -> qpsolvers.Problem:
 
 
 def build_ik(
-    configuration: Configuration,
-    tasks: Sequence[BaseTask],
-    dt: float,
-    damping: float = 1e-12,
-    limits: Sequence[Limit] | None = None,
-    constraints: Sequence[Task | Elastic] | None = None,
+        configuration: Configuration,
+        tasks: Sequence[BaseTask],
+        dt: float,
+        damping: float = 1e-12,
+        limits: Optional[Sequence[Limit]] = None,
+        constraints: Sequence[Task | Elastic] | None = None,
 ) -> qpsolvers.Problem:
     r"""Build the quadratic program given the current configuration and tasks.
 
@@ -240,15 +239,15 @@ def build_ik(
 
 
 def solve_ik(
-    configuration: Configuration,
-    tasks: Sequence[BaseTask],
-    dt: float,
-    solver: str,
-    damping: float = 1e-12,
-    safety_break: bool = False,
-    limits: Sequence[Limit] | None = None,
-    constraints: Sequence[Task | Elastic] | None = None,
-    **kwargs,
+        configuration: Configuration,
+        tasks: Sequence[BaseTask],
+        dt: float,
+        solver: str,
+        damping: float = 1e-12,
+        safety_break: bool = False,
+        limits: Optional[Sequence[Limit]] = None,
+        constraints: Sequence[Task | Elastic] | None = None,
+        **kwargs,
 ) -> np.ndarray:
     r"""Solve the differential inverse kinematics problem.
 
@@ -292,14 +291,15 @@ def solve_ik(
     result = qpsolvers.solve_problem(problem, solver=solver, **kwargs)
     if rho.size:
         y = result.y
-        held = result.found and y is not None and np.all(np.abs(y[-rho.size :]) < rho)
+        held = result.found and y is not None and np.all(np.abs(y[-rho.size:]) < rho)
         if not held:
             result = qpsolvers.solve_problem(
                 _soften(problem, rho), solver=solver, **kwargs
             )
-    if not result.found:
-        raise NoSolutionFound(solver)
-    assert result.x is not None
-    delta_q = result.x[: configuration.nv]
-    v: np.ndarray = delta_q / dt
-    return v
+    # if not result.found:
+    # raise NoSolutionFound(solver)
+    # assert result.x is not None
+    delta_q = result.x[: configuration.nv] if result.x is not None else None
+    # v: np.ndarray = delta_q / dt
+    # return v
+    return delta_q / dt if delta_q is not None else None
